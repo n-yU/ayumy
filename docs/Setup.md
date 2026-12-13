@@ -13,7 +13,7 @@
 ## 1. AWS CLI
 1. 自身の AWS 環境を用意し、AWS CLI をインストール
 2. `aws login` 等で CLI 認証（S3 への書き込み、Lambda の呼び出し、CloudFormation の操作権限が必要）
-3. 使用するリージョンを決め、AWS CLI のデフォルトリージョンに設定する。以降のシークレットの登録とデプロイは、すべてこのリージョンで行う
+3. 使用するリージョンを決め、AWS CLI のデフォルトリージョンに設定する。以降のシークレットの登録と deploy はすべてこのリージョンで行う
 
 ## 2. Notion
 1. [Notion Integrations](https://www.notion.so/my-integrations) で Internal Integration を作成
@@ -43,37 +43,37 @@
 6. channel 名をクリックし、About タブ最下部にある Channel ID（`C` または `G` で始まる）を控えておく（[§5.2](#5-aws-sam) で利用）
 7. [Amazon Q Developer in chat applications](https://console.aws.amazon.com/chatbot/) で Slack を認可する
    - Lambda が停止したときのアラーム通知に利用する
-   - Configure a chat client で Slack を選び、表示される Slack の認可画面で許可する
+   - Configure a chat client で Slack を選択し、表示される Slack の認可画面で許可する
    - [§3.5](#3-slack) と同じ channel で `/invite @Amazon Q` を実行する
    - Workspace details に表示される Workspace ID を控えておく（[§5.2](#5-aws-sam) で利用）
 
 ## 4. Repository
 1. リポジトリをクローン `git clone https://github.com/n-yU/ayumy.git ~/ayumy`。ホームディレクトリ直下以外にクローンした場合は、[§8.1](#8-local-machine) の PATH もそのパスに合わせる
 2. クローンしたディレクトリで `make config-init` を実行し、設定ファイル `lambda/config/config.yml` を生成する
-   - Lambda がこのファイルを読み込むため、生成しないままデプロイすると実行時に失敗する
+   - Lambda がこのファイルを読み込むため、生成しないまま deploy すると実行時に失敗する
    - 中身はデフォルト値のままでも動く。変更できる設定は [Manual: Config](Manual.md#config) を参照
 
 ## 5. AWS SAM
 1. AWS SAM CLI をインストール: `brew install aws-sam-cli`
-2. `sam build && sam deploy --guided` で初回デプロイを実行
+2. `sam build && sam deploy --guided` で初回 deploy を実行
    - Stack Name: `ayumy`
    - Region: AWS CLI のデフォルトリージョンと揃える (`ap-northeast-1` etc.)
    - `NotionDatabaseId` に [§2.3](#2-notion) で控えたデータベース ID を入力
    - `SlackChannelId` に [§3.6](#3-slack) で控えた Channel ID を入力
    - `SlackWorkspaceId` に [§3.7](#3-slack) で控えた Workspace ID を入力
-   - `SessionBucketNameOverride` は空欄のままでよい。session ログを保管する S3 バケットが `ayumy-<アカウント ID>-<リージョン>-an` という名前で作られる
+   - `SessionBucketNameOverride` は空欄のままでよい。session ログを保管する S3 bucket が `ayumy-<アカウント ID>-<リージョン>-an` という名前で作成される
    - `LogRetentionDays` は Lambda のログを CloudWatch Logs に残す日数。デフォルトは 90 日で、必要があれば変更する
    - `PermissionsBoundaryArn` は通常は空欄のままでよい
-     - デプロイする側の権限に 「権限の上限 (permissions boundary) を付けた IAM ロールしか作れない」 という制限をかけている場合のみ、上限にする IAM ポリシーの ARN を入力する
-     - 上限のポリシーでは、[template.yaml](../template.yaml) で各ロールに付けている権限を許可しておく
+     - deploy する側の権限に 「権限の上限 (permissions boundary) を付けた IAM ロールしか作れない」 という制限をかけている場合のみ、上限にする IAM ポリシーの ARN を入力する
+     - 上限のポリシーでは [template.yaml](../template.yaml) で各ロールに付けている権限を許可しておく
    - Confirm changes before deploy: `Y`
    - Allow SAM CLI IAM role creation: `Y`
    - Disable rollback: `N`
    - Save arguments to configuration file: `Y`
 3. Outputs に表示される `ReportFunctionName` と `SessionBucketName` を控えておく（[§8.2](#8-local-machine) で利用）
 4. （補足）
-   - 2 回目以降のデプロイは `make lambda-deploy` だけで実行できる。デプロイ用の S3 バケットを変更する場合は、`samconfig.toml` の `s3_bucket` を編集してから `sam deploy --no-resolve-s3` を実行する
-   - Ayumy を更新してパラメータが増えたときは、`samconfig.toml` の `parameter_overrides` に値を追記してからデプロイする
+   - 2 回目以降の deploy は `make lambda-deploy` のみで実行できる。deploy 用の S3 bucket を変更する場合は、`samconfig.toml` の `s3_bucket` を編集してから `sam deploy --no-resolve-s3` を実行する
+   - Ayumy を更新してパラメータが増えたときは、`samconfig.toml` の `parameter_overrides` に値を追記してから deploy する
 
 ## 6. GitHub PAT
 1. GitHub Settings → Developer settings → Fine-grained personal access tokens で PAT を作成

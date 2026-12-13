@@ -69,7 +69,7 @@ Ayumy の稼働にあたっては Claude API と AWS のコストが発生しま
 | Claude API | ~$1.5/月 |
 | AWS (Lambda, S3, Secrets Manager etc.) | ~$0.5/月 |
 
-- GitHub API・Notion API は無料枠内で概ね収まります
+- GitHub API, Notion API は無料枠内で概ね収まります
 - 上記は平均的な利用における見積もりであり、消費トークンの増減によりコストが変動します
 
 ## ⚖️ License
