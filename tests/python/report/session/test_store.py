@@ -228,6 +228,27 @@ class TestIngest:
         assert store.ingest(client) == [good_key]
         assert [e.details["key"] for e in notice.entries()] == [bad_key]
 
+    def test_continues_when_every_file_fails(self, store, notice, stage_session_logs):
+        bad_entry = _builders.user("not a timestamp", "Hello")
+        files = {
+            "claude-sessions/proj/s1.jsonl": [bad_entry],
+            "claude-sessions/proj/s2.jsonl": [bad_entry],
+        }
+
+        assert store.ingest(stage_session_logs(files)) == []
+        assert [e.details["key"] for e in notice.entries()] == list(files)
+
+    def test_collects_parser_warnings(self, store, notice, stub_session_log):
+        client = stub_session_log()
+        message = _builders.user("2026-03-28T10:00:00+09:00", "Hello")
+        client.iter_session_lines.side_effect = lambda _: [
+            "{broken",
+            *_builders.jsonl(message).splitlines(),
+        ]
+
+        assert store.ingest(client) == [_builders.SESSION_KEY]
+        assert [e.title for e in notice.entries()] == ["Malformed JSONL line skipped"]
+
     def test_keeps_log_content_out_of_notice(self, store, notice, stub_session_log):
         client = stub_session_log()
         broken_line = b"private message \xff"
