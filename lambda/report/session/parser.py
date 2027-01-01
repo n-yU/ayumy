@@ -173,17 +173,11 @@ class SessionLogParser:
             if repo is None:
                 continue
 
-            resp = session_client.s3.get_object(
-                Bucket=session_client.bucket,
-                Key=key,
-            )
-            body = resp["Body"].read().decode("utf-8")
-
             # cwd-based cross-repo filter state, scoped per session file
             project_cwd: str | None = None
             tool_use_cwds: dict[str, str | None] = {}
 
-            for line in body.splitlines():
+            for line in session_client.iter_session_lines(key):
                 if not line.strip():
                     continue
                 try:

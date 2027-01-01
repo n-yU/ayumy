@@ -1,6 +1,7 @@
 """S3 client for Claude Code session JSONL files."""
 
 import logging
+from collections.abc import Iterator
 from typing import Any, cast
 
 import boto3
@@ -8,6 +9,9 @@ import boto3
 from ..shared.notice import Notice, NoticeSource
 
 logger = logging.getLogger(__name__)
+
+# botocore's 1 KB default re-splits pending line on every chunk: too slow for lines over 1 MB
+_READ_CHUNK_BYTES = 1024 * 1024
 
 
 class Client:
@@ -30,6 +34,12 @@ class Client:
                 objects.append(cast(dict[str, Any], obj))
 
         return objects
+
+    def iter_session_lines(self, key: str) -> Iterator[str]:
+        """Yield the lines of a session object while downloading it, because a log can outgrow the Lambda memory."""
+        resp = self.s3.get_object(Bucket=self.bucket, Key=key)
+        for line in resp["Body"].iter_lines(chunk_size=_READ_CHUNK_BYTES):
+            yield line.decode("utf-8")
 
     def read_repo_name(self, project: str) -> str | None:
         """Read the repository name recorded for `project`.

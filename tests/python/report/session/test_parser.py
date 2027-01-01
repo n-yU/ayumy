@@ -377,7 +377,7 @@ class TestBuildItems:
 
         assert items == []
         assert keys == []
-        session_client.s3.get_object.assert_not_called()
+        session_client.iter_session_lines.assert_not_called()
 
     def test_merges_pr_issue_refs_across_bash_entries(self, run_parser):
         items, _ = run_parser(

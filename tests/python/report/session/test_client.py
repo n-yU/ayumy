@@ -1,7 +1,10 @@
 """Tests for the session S3 client."""
 
+import io
 import logging
 from unittest.mock import MagicMock, patch
+
+from botocore.response import StreamingBody
 
 from report import session
 
@@ -11,6 +14,34 @@ def _make_client():
         client = session.Client("bucket")
     client.s3 = MagicMock()
     return client
+
+
+class TestIterSessionLines:
+    KEY = "claude-sessions/proj/s1.jsonl"
+
+    def setup_method(self):
+        self.client = _make_client()
+
+    def _stage(self, content):
+        raw = io.BytesIO(content)
+        self.client.s3.get_object.return_value = {
+            "Body": StreamingBody(raw, len(content))
+        }
+        return raw
+
+    def test_joins_lines_split_across_chunks(self):
+        lines = ['{"a": "日本語"}', "", '{"b": "line\u2028separator"}']
+        self._stage("\n".join(lines).encode("utf-8"))
+
+        with patch("report.session.client._READ_CHUNK_BYTES", 4):
+            assert list(self.client.iter_session_lines(self.KEY)) == lines
+
+    def test_yields_before_reading_whole_object(self):
+        raw = self._stage(b"first\n" + b"x" * 100)
+
+        with patch("report.session.client._READ_CHUNK_BYTES", 10):
+            assert next(self.client.iter_session_lines(self.KEY)) == "first"
+        assert raw.tell() == 10
 
 
 class TestDeleteSessions:
