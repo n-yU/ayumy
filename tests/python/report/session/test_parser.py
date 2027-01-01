@@ -409,6 +409,34 @@ class TestBuildItems:
         assert items[0]["session_pulls"] == []
         assert items[0]["session_issues"] == []
 
+    @pytest.mark.parametrize(
+        ("attributes", "kept"),
+        [
+            pytest.param({}, True, id="no_marker"),
+            pytest.param({"origin": {"kind": "human"}}, True, id="human"),
+            pytest.param({"isCompactSummary": True}, True, id="compact_summary"),
+            pytest.param({"isMeta": True}, False, id="meta"),
+            pytest.param(
+                {"isMeta": True, "origin": {"kind": "peer"}},
+                False,
+                id="subagent_report",
+            ),
+            pytest.param(
+                {"origin": {"kind": "task-notification"}},
+                False,
+                id="background_task_notification",
+            ),
+        ],
+    )
+    def test_filters_auto_inserted_messages(self, run_parser, attributes, kept):
+        items, _ = run_parser(
+            _builders.user("2026-03-28T10:00:00+09:00", "Typed message"),
+            _builders.user("2026-03-28T10:01:00+09:00", "Target message") | attributes,
+        )
+
+        expected = ["Typed message", "Target message"] if kept else ["Typed message"]
+        assert items[0]["user_messages"] == expected
+
     def test_skips_no_user_messages(self, run_parser):
         items, keys = run_parser(
             _builders.assistant(

@@ -133,6 +133,17 @@ def _extract_pr_issue_refs(command: str) -> tuple[set[int], set[int]]:
     return pulls, issues
 
 
+def _is_report_material(entry: dict[str, Any]) -> bool:
+    """Tell whether a user entry's message describes the work, as opposed to boilerplate inserted by Claude Code.
+
+    Compaction summaries carry neither marker and stay in, because they hold work details that short user replies lack.
+    """
+    if entry.get("isMeta"):
+        return False
+    origin = entry.get("origin")
+    return not isinstance(origin, dict) or origin.get("kind", "human") == "human"
+
+
 class SessionLogParser:
     """Convert JSONL session logs read via the S3 client into DynamoDB-shaped items."""
 
@@ -223,7 +234,11 @@ class SessionLogParser:
                 entry_type = entry.get("type")
                 if entry_type == "user":
                     content = entry.get("message", {}).get("content", "")
-                    if isinstance(content, str) and content.strip():
+                    if (
+                        isinstance(content, str)
+                        and content.strip()
+                        and _is_report_material(entry)
+                    ):
                         group["user_messages"].append(content.strip())
                     elif isinstance(content, list):
                         for block in content:
