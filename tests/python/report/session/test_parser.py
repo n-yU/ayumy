@@ -377,7 +377,7 @@ class TestBuildItems:
 
         assert items == []
         assert keys == []
-        session_client.s3.get_object.assert_not_called()
+        session_client.iter_session_lines.assert_not_called()
 
     def test_merges_pr_issue_refs_across_bash_entries(self, run_parser):
         items, _ = run_parser(
@@ -408,6 +408,44 @@ class TestBuildItems:
         assert len(items) == 1
         assert items[0]["session_pulls"] == []
         assert items[0]["session_issues"] == []
+
+    def test_spans_earliest_to_latest_entry(self, run_parser):
+        items, _ = run_parser(
+            _builders.user("2026-03-28T10:05:00+09:00", "Latest"),
+            _builders.user("2026-03-28T10:00:00+09:00", "Earliest"),
+            _builders.user("2026-03-28T10:03:00+09:00", "Middle"),
+        )
+
+        assert items[0]["start_time"] == "2026-03-28T10:00:00+09:00"
+        assert items[0]["end_time"] == "2026-03-28T10:05:00+09:00"
+
+    @pytest.mark.parametrize(
+        ("attributes", "kept"),
+        [
+            pytest.param({}, True, id="no_marker"),
+            pytest.param({"origin": {"kind": "human"}}, True, id="human"),
+            pytest.param({"isCompactSummary": True}, True, id="compact_summary"),
+            pytest.param({"isMeta": True}, False, id="meta"),
+            pytest.param(
+                {"isMeta": True, "origin": {"kind": "peer"}},
+                False,
+                id="subagent_report",
+            ),
+            pytest.param(
+                {"origin": {"kind": "task-notification"}},
+                False,
+                id="background_task_notification",
+            ),
+        ],
+    )
+    def test_filters_auto_inserted_messages(self, run_parser, attributes, kept):
+        items, _ = run_parser(
+            _builders.user("2026-03-28T10:00:00+09:00", "Typed message"),
+            _builders.user("2026-03-28T10:01:00+09:00", "Target message") | attributes,
+        )
+
+        expected = ["Typed message", "Target message"] if kept else ["Typed message"]
+        assert items[0]["user_messages"] == expected
 
     def test_skips_no_user_messages(self, run_parser):
         items, keys = run_parser(

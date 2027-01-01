@@ -2,7 +2,9 @@
 
 import logging
 from datetime import date, datetime
+from unittest.mock import patch
 
+import boto3.dynamodb.types
 import botocore.exceptions
 import pytest
 
@@ -109,6 +111,22 @@ class TestWriteItems:
 
         assert len(hashes) == distinct_hashes
 
+    def test_content_hash_ignores_compression_time(self, written_hashes):
+        with patch("gzip.time.time", return_value=0):
+            written_hashes(_write_item())
+        with patch("gzip.time.time", return_value=1_000_000):
+            hashes = written_hashes(_write_item())
+
+        assert len(hashes) == 1
+
+    def test_shrinks_long_messages(self, store):
+        messages = ["Long message. " * 10_000]
+
+        store._write_items([_write_item(user_messages=messages)])
+
+        values = store.table.update_item.call_args.kwargs["ExpressionAttributeValues"]
+        assert len(values[":v_user_messages"]) < len(messages[0].encode()) / 10
+
     def test_skips_items_rejected_by_condition(self, store, caplog):
         store.table.update_item.side_effect = [
             _client_error("ConditionalCheckFailedException"),
@@ -174,6 +192,18 @@ class TestFetchSessions:
         assert len(sessions) == 1
         assert sessions[0]["session_id"] == "s1"
         assert sessions[0]["user_messages"] == ["Fix bug"]
+
+    def test_restores_written_messages(self, store):
+        messages = ["Fix bug", "line 1\nline 2"]
+        store._write_items([_write_item(user_messages=messages)])
+        values = store.table.update_item.call_args.kwargs["ExpressionAttributeValues"]
+        # boto3 wraps binary attributes on read, so the round trip has to go through its own type
+        stored = boto3.dynamodb.types.Binary(values[":v_user_messages"])
+        store.table.query.return_value = {"Items": [_item(user_messages=stored)]}
+
+        session = store.fetch_sessions("2026-03-28").get("repo")[0]
+
+        assert session["user_messages"] == messages
 
     def test_groups_by_repo(self, store):
         store.table.query.return_value = {

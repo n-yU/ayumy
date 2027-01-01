@@ -133,6 +133,17 @@ def _extract_pr_issue_refs(command: str) -> tuple[set[int], set[int]]:
     return pulls, issues
 
 
+def _is_report_material(entry: dict[str, Any]) -> bool:
+    """Tell whether a user entry's message describes the work, as opposed to boilerplate inserted by Claude Code.
+
+    Compaction summaries carry neither marker and stay in, because they hold work details that short user replies lack.
+    """
+    if entry.get("isMeta"):
+        return False
+    origin = entry.get("origin")
+    return not isinstance(origin, dict) or origin.get("kind", "human") == "human"
+
+
 class SessionLogParser:
     """Convert JSONL session logs read via the S3 client into DynamoDB-shaped items."""
 
@@ -149,7 +160,8 @@ class SessionLogParser:
         groups: dict[tuple[str, str, str], dict[str, Any]] = defaultdict(
             lambda: {
                 "project": "",
-                "timestamps": [],
+                "start_time": "",
+                "end_time": "",
                 "user_messages": [],
                 "tools_used": set(),
                 "commits": [],
@@ -173,17 +185,11 @@ class SessionLogParser:
             if repo is None:
                 continue
 
-            resp = session_client.s3.get_object(
-                Bucket=session_client.bucket,
-                Key=key,
-            )
-            body = resp["Body"].read().decode("utf-8")
-
             # cwd-based cross-repo filter state, scoped per session file
             project_cwd: str | None = None
             tool_use_cwds: dict[str, str | None] = {}
 
-            for line in body.splitlines():
+            for line in session_client.iter_session_lines(key):
                 if not line.strip():
                     continue
                 try:
@@ -224,12 +230,17 @@ class SessionLogParser:
                 key_groups[key].add(group_key)
                 group = groups[group_key]
                 group["project"] = project
-                group["timestamps"].append(timestamp)
+                group["start_time"] = min(group["start_time"] or timestamp, timestamp)
+                group["end_time"] = max(group["end_time"], timestamp)
 
                 entry_type = entry.get("type")
                 if entry_type == "user":
                     content = entry.get("message", {}).get("content", "")
-                    if isinstance(content, str) and content.strip():
+                    if (
+                        isinstance(content, str)
+                        and content.strip()
+                        and _is_report_material(entry)
+                    ):
                         group["user_messages"].append(content.strip())
                     elif isinstance(content, list):
                         for block in content:
@@ -291,15 +302,14 @@ class SessionLogParser:
             if not group["user_messages"] and not group["commits"]:
                 continue
 
-            timestamps = sorted(group["timestamps"])
             items.append(
                 {
                     "date": date_str,
                     "repo#session_id": f"{repo}#{session_id}",
                     "repo": repo,
                     "project": group["project"],
-                    "start_time": timestamps[0],
-                    "end_time": timestamps[-1],
+                    "start_time": group["start_time"],
+                    "end_time": group["end_time"],
                     "user_messages": group["user_messages"],
                     "tools_used": sorted(group["tools_used"]),
                     "session_commits": group["commits"],

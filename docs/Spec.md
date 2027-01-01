@@ -196,7 +196,7 @@ DynamoDB の `ayumy-sessions` テーブルから対象日付をパーティシ�
 | | `project` | String | プロジェクトディレクトリ名 |
 | | `start_time` | String | ISO 8601 |
 | | `end_time` | String | ISO 8601 |
-| | `user_messages` | List | ユーザメッセージ |
+| | `user_messages` | Binary | ユーザメッセージのリストを JSON にして gzip で圧縮したデータ（圧縮を導入する前に保存したアイテムでは List） |
 | | `tools_used` | List | 使用ツール |
 | | `session_commits` | List | session 中の git commit 結果（`[{sha, message, timestamp}]`、未検出時は空リスト） |
 | | `session_pulls` | List | session 中の Bash tool 操作で言及された PR 番号のソート済みリスト（未検出時は空リスト） |
@@ -207,19 +207,24 @@ DynamoDB の `ayumy-sessions` テーブルから対象日付をパーティシ�
 
 </details>
 
-書き込み時の動作
-
+#### Write Behavior
+- session ログのサイズに上限がなく、ファイル全体を読み込むと Lambda のメモリが不足し得るため、S3 から1行ずつストリーミング読み込みする
 - 同一キー (PK + SK) のアイテムは内容が変わっていれば上書きされる（冪等性を担保）
-- 保存済みの `content_hash` と一致するアイテムは書き込まない。日をまたいで続く session は push の度にファイル全体が再アップロードされるため、内容が変わっていない過去日まで `updated_at` が新しくなり、バックフィル検出 ([Session Log Read](#session-log-read)) が同じ日を繰り返し拾ってしまうのを防ぐ
-- ユーザメッセージも `session_commits` もないグループはスキップする
+- 保存済みの `content_hash` と一致するアイテムは書き込まず、内容が変わっていない日のレポートが再生成されるのを防ぐ
+  - 日を跨いで続く session は push の度にファイル全体が再アップロードされる。内容が変わっていないアイテムも書き込むと過去日の `updated_at` まで新しくなり、バックフィル検出 ([Session Log Read](#session-log-read)) が同じ日を繰り返し拾ってしまう
+  - ユーザメッセージは同じ内容でも圧縮後のバイト列が変わり得るため、`content_hash` は圧縮前の内容から算出する
+- Claude Code が自動挿入し、ユーザ入力と同じ種別で記録されるメッセージは、レポート内容に影響するかどうかで保存対象を分ける
+  - 保存しない: subagent の報告・background 処理の完了通知・skill や hook が挿入する文面。アイテムサイズの大半を占めることがある一方、除いてもレポート内容に影響しないため
+  - 保存する: 会話の compact で作成される要約。ユーザ入力のみでは分からない作業内容を含むため
+- ユーザメッセージは圧縮して保存し、DynamoDB のアイテムサイズ上限を超えにくくする。圧縮しても上限を超える場合は、レポートに必要な情報を失わないよう切り詰めずに書き込み失敗として扱う
+- 保存対象のユーザメッセージも `session_commits` もないグループはスキップする
 - リポジトリ名は `.ayumy_repo` メタデータファイルから解決する。メタデータがないプロジェクトはスキップする
 - assistant の Bash tool_use のコマンドから PR/Issue 番号を抽出する。`gh` / `git` の引数として PR/Issue を明示的に操作した箇所のみが対象で、本文中で言及されたのみの URL や `#番号` はノイズとなるため対象外とする。`git` 由来の番号は PR/Issue の種別を判別できないため両方の候補として保持し fetch 側で振り分ける ([Hybrid Backfill Fetch](#hybrid-backfill-fetch))
 - 抽出は project の作業ディレクトリ内で実行されたコマンドのみ対象とする。Bash tool の冒頭で `cd <他 repo path> && ...` により別ディレクトリへ移動した場合、そのコマンド由来の commit / PR / Issue 番号は除外する。`cd` のパス指定が解決できない形式（別ユーザの `~user/...` 等）も project 外として扱う
 - 除外した commit / PR / Issue 番号は、作業先のリポジトリにも振り分けない。Lambda は作業先のパスからリポジトリ名を引けず、ユーザメッセージもどのリポジトリでの作業かを切り分けられないためである。会話は session を開いた側のリポジトリに残り、別リポジトリでの作業は作業先で session を開き直す運用で扱う
 - 書き込み成功後、処理した JSONL を S3 から削除する。ハッシュの一致で書き込みを落としたアイテムも取り込み済みとして扱う。書き込み失敗時は S3 を削除せず、次回実行時に再試行する。書き込み失敗時も DynamoDB に前回成功分のデータが残っているため、レポート生成フローは継続する
 
-レポート生成後の動作
-
+#### Post-report Update
 - 対象日付の全アイテムの `reported_at` を現在時刻に更新する
 - これによりバックフィル検出 ([Session Log Read](#session-log-read)) が同じ日を再び拾わなくなる
 

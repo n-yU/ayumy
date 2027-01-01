@@ -32,9 +32,9 @@ def stub_session_log(session_client):
             {"Key": _builders.SESSION_KEY}
         ]
         session_client.read_repo_name.return_value = repo
-        body = MagicMock()
-        body.read.return_value = _builders.jsonl(*entries).encode("utf-8")
-        session_client.s3.get_object.return_value = {"Body": body}
+        session_client.iter_session_lines.return_value = _builders.jsonl(
+            *entries
+        ).splitlines()
         return session_client
 
     return _stub
