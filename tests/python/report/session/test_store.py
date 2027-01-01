@@ -196,6 +196,27 @@ class TestIngest:
         client.read_repo_name.assert_called_once_with("proj")
 
     @pytest.mark.parametrize(
+        ("old_project", "new_project"),
+        [
+            pytest.param("a", "b", id="old_listed_first"),
+            pytest.param("b", "a", id="new_listed_first"),
+        ],
+    )
+    def test_keeps_full_copy_of_moved_session(
+        self, store, stage_session_logs, old_project, new_project
+    ):
+        before = _builders.user("2026-03-28T10:00:00+09:00", "Before move")
+        after = _builders.user("2026-03-28T11:00:00+09:00", "After move")
+        files = {
+            f"claude-sessions/{old_project}/s1.jsonl": [before],
+            f"claude-sessions/{new_project}/s1.jsonl": [before, after],
+        }
+
+        assert store.ingest(stage_session_logs(files)) == list(files)
+        stored = store.table.update_item.call_args.kwargs["ExpressionAttributeValues"]
+        assert stored[":v_end_time"] == after["timestamp"]
+
+    @pytest.mark.parametrize(
         "bad_entry",
         [
             pytest.param(

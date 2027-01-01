@@ -71,7 +71,9 @@ class Store:
         Keys that failed partway are left out, so that the next run retries the whole file.
         """
         keys = []
-        for obj in session_client.list_session_objects():
+        # Smallest first: session moved between projects leaves shorter copy, which must not overwrite full one
+        objects = sorted(session_client.list_session_objects(), key=lambda o: o["Size"])
+        for obj in objects:
             key = obj["Key"]
             try:
                 items = self.parser.build_items(session_client, key)

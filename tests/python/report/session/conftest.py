@@ -34,7 +34,10 @@ def stage_session_logs(session_client):
     """Return a callable that stages the given entries on `session_client` as session files keyed by S3 key."""
 
     def _stage(files, repo="repo"):
-        session_client.list_session_objects.return_value = [{"Key": k} for k in files]
+        session_client.list_session_objects.return_value = [
+            {"Key": key, "Size": len(_builders.jsonl(*files[key]))}
+            for key in sorted(files)
+        ]
         session_client.read_repo_name.return_value = repo
         session_client.iter_session_lines.side_effect = lambda key: _builders.jsonl(
             *files[key]
