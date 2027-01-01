@@ -228,6 +228,18 @@ class TestIngest:
         assert store.ingest(client) == [good_key]
         assert [e.details["key"] for e in notice.entries()] == [bad_key]
 
+    def test_keeps_log_content_out_of_notice(self, store, notice, stub_session_log):
+        client = stub_session_log()
+        broken_line = b"private message \xff"
+        client.iter_session_lines.side_effect = lambda _: iter(
+            [broken_line.decode("utf-8")]
+        )
+
+        assert store.ingest(client) == []
+        [entry] = notice.entries()
+        assert entry.details["error"].startswith("UnicodeDecodeError: ")
+        assert "private message" not in entry.details["error"]
+
     def test_leaves_out_partially_written_file(self, store, stub_session_log):
         client = stub_session_log(
             _builders.user("2026-03-28T10:00:00+09:00", "Day 1"),

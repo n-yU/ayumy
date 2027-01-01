@@ -84,7 +84,8 @@ class Store:
                     logger=logger,
                     exc_info=True,
                     key=key,
-                    error=repr(e),
+                    # Not repr: UnicodeDecodeError embeds whole log line in it
+                    error=f"{type(e).__name__}: {e}",
                 )
                 continue
             if items:
