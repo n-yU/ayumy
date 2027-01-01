@@ -71,13 +71,16 @@ class Store:
         Keys that failed partway are left out, so that the next run retries the whole file.
         """
         keys = []
-        # Smallest first: session moved between projects leaves shorter copy, which must not overwrite full one
-        objects = sorted(session_client.list_session_objects(), key=lambda o: o["Size"])
+        stored: set[tuple[str, str]] = set()
+        # Largest first: session moved between projects leaves shorter copy, which must not overwrite full one
+        objects = sorted(
+            session_client.list_session_objects(), key=lambda o: o["Size"], reverse=True
+        )
         for obj in objects:
             key = obj["Key"]
             try:
                 items = self.parser.build_items(session_client, key)
-                self._write_items(items)
+                self._write_items(items, stored)
             except Exception as e:
                 # Broad: log format changes without notice, and one bad file must not stop daily report
                 self._notice.add(
@@ -94,14 +97,20 @@ class Store:
                 keys.append(key)
         return keys
 
-    def _write_items(self, items: list[dynamo.Item]) -> None:
-        """Uses `update_item` to preserve existing `reported_at` values across re-ingestion.
+    def _write_items(
+        self, items: list[dynamo.Item], stored: set[tuple[str, str]]
+    ) -> None:
+        """Write items whose key is not in `stored`, adding each key once its content is in the table.
 
+        Uses `update_item` to preserve existing `reported_at` values across re-ingestion.
         Writes are conditional on `content_hash` so that re-ingesting a date whose content is unchanged leaves `updated_at` alone,
         keeping the date out of backfill detection.
         """
         skipped = 0
         for item in items:
+            item_key = (item["date"], item["repo#session_id"])
+            if item_key in stored:
+                continue
             key = {
                 "date": item["date"],
                 "repo#session_id": item["repo#session_id"],
@@ -126,6 +135,7 @@ class Store:
                 if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
                     raise
                 skipped += 1
+            stored.add(item_key)
 
         if skipped:
             logger.info("Skipped %d unchanged item(s)", skipped)

@@ -54,7 +54,8 @@ def written_hashes(store):
     """Return a callable that writes the given items and collects the content hashes sent to DynamoDB."""
 
     def _collect(*items):
-        store._write_items(list(items))
+        for item in items:
+            store._write_items([item], set())
         return {
             c.kwargs["ExpressionAttributeValues"][":v_content_hash"]
             for c in store.table.update_item.call_args_list
@@ -73,7 +74,7 @@ class TestWriteItems:
             ),
         ]
 
-        store._write_items(items)
+        store._write_items(items, set())
 
         assert store.table.update_item.call_count == 2
         first_call = store.table.update_item.call_args_list[0]
@@ -84,7 +85,7 @@ class TestWriteItems:
         assert "UpdateExpression" in first_call.kwargs
 
     def test_writes_content_hash_under_condition(self, store):
-        store._write_items([_write_item()])
+        store._write_items([_write_item()], set())
 
         kwargs = store.table.update_item.call_args.kwargs
         assert kwargs["ExpressionAttributeNames"]["#f_content_hash"] == "content_hash"
@@ -122,7 +123,7 @@ class TestWriteItems:
     def test_shrinks_long_messages(self, store):
         messages = ["Long message. " * 10_000]
 
-        store._write_items([_write_item(user_messages=messages)])
+        store._write_items([_write_item(user_messages=messages)], set())
 
         values = store.table.update_item.call_args.kwargs["ExpressionAttributeValues"]
         assert len(values[":v_user_messages"]) < len(messages[0].encode()) / 10
@@ -138,7 +139,8 @@ class TestWriteItems:
                 [
                     _write_item(),
                     _write_item(**{"repo#session_id": "repo#s2"}),
-                ]
+                ],
+                set(),
             )
 
         assert store.table.update_item.call_count == 2
@@ -150,7 +152,7 @@ class TestWriteItems:
         )
 
         with pytest.raises(botocore.exceptions.ClientError):
-            store._write_items([_write_item()])
+            store._write_items([_write_item()], set())
 
 
 class TestIngest:
@@ -212,9 +214,65 @@ class TestIngest:
             f"claude-sessions/{new_project}/s1.jsonl": [before, after],
         }
 
-        assert store.ingest(stage_session_logs(files)) == list(files)
+        assert sorted(store.ingest(stage_session_logs(files))) == sorted(files)
+        store.table.update_item.assert_called_once()
         stored = store.table.update_item.call_args.kwargs["ExpressionAttributeValues"]
         assert stored[":v_end_time"] == after["timestamp"]
+
+    @pytest.mark.parametrize(
+        "moved_at",
+        [
+            pytest.param("2026-03-28T11:00:00+09:00", id="same_day"),
+            pytest.param("2026-03-29T11:00:00+09:00", id="next_day"),
+        ],
+    )
+    def test_leaves_moved_session_unchanged_on_reingestion(
+        self, store, stage_session_logs, moved_at
+    ):
+        before = _builders.user("2026-03-28T10:00:00+09:00", "Before move")
+        after = _builders.user(moved_at, "After move")
+        client = stage_session_logs(
+            {
+                "claude-sessions/a/s1.jsonl": [before],
+                "claude-sessions/b/s1.jsonl": [before, after],
+            }
+        )
+        hashes: dict[tuple[str, str], str] = {}
+        writes = []
+
+        def _update_item(**kwargs):
+            key = tuple(kwargs["Key"].values())
+            content_hash = kwargs["ExpressionAttributeValues"][":v_content_hash"]
+            if hashes.get(key) == content_hash:
+                raise _client_error("ConditionalCheckFailedException")
+            hashes[key] = content_hash
+            writes.append(key)
+
+        store.table.update_item.side_effect = _update_item
+        store.ingest(client)
+        writes.clear()
+
+        store.ingest(client)
+
+        assert writes == []
+
+    def test_falls_back_to_shorter_copy_of_moved_session(
+        self, store, stage_session_logs
+    ):
+        old_key = "claude-sessions/a/s1.jsonl"
+        before = _builders.user("2026-03-28T10:00:00+09:00", "Before move")
+        after = _builders.user("2026-03-28T11:00:00+09:00", "After move")
+        client = stage_session_logs(
+            {old_key: [before], "claude-sessions/b/s1.jsonl": [before, after]}
+        )
+        store.table.update_item.side_effect = [
+            _client_error("ValidationException"),
+            None,
+        ]
+
+        assert store.ingest(client) == [old_key]
+        stored = store.table.update_item.call_args.kwargs["ExpressionAttributeValues"]
+        assert stored[":v_end_time"] == before["timestamp"]
 
     @pytest.mark.parametrize(
         "bad_entry",
@@ -325,7 +383,7 @@ class TestFetchSessions:
 
     def test_restores_written_messages(self, store):
         messages = ["Fix bug", "line 1\nline 2"]
-        store._write_items([_write_item(user_messages=messages)])
+        store._write_items([_write_item(user_messages=messages)], set())
         values = store.table.update_item.call_args.kwargs["ExpressionAttributeValues"]
         # boto3 wraps binary attributes on read, so the round trip has to go through its own type
         stored = boto3.dynamodb.types.Binary(values[":v_user_messages"])
