@@ -409,6 +409,16 @@ class TestBuildItems:
         assert items[0]["session_pulls"] == []
         assert items[0]["session_issues"] == []
 
+    def test_spans_earliest_to_latest_entry(self, run_parser):
+        items, _ = run_parser(
+            _builders.user("2026-03-28T10:05:00+09:00", "Latest"),
+            _builders.user("2026-03-28T10:00:00+09:00", "Earliest"),
+            _builders.user("2026-03-28T10:03:00+09:00", "Middle"),
+        )
+
+        assert items[0]["start_time"] == "2026-03-28T10:00:00+09:00"
+        assert items[0]["end_time"] == "2026-03-28T10:05:00+09:00"
+
     @pytest.mark.parametrize(
         ("attributes", "kept"),
         [

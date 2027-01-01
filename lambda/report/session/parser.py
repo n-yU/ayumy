@@ -160,7 +160,8 @@ class SessionLogParser:
         groups: dict[tuple[str, str, str], dict[str, Any]] = defaultdict(
             lambda: {
                 "project": "",
-                "timestamps": [],
+                "start_time": "",
+                "end_time": "",
                 "user_messages": [],
                 "tools_used": set(),
                 "commits": [],
@@ -229,7 +230,8 @@ class SessionLogParser:
                 key_groups[key].add(group_key)
                 group = groups[group_key]
                 group["project"] = project
-                group["timestamps"].append(timestamp)
+                group["start_time"] = min(group["start_time"] or timestamp, timestamp)
+                group["end_time"] = max(group["end_time"], timestamp)
 
                 entry_type = entry.get("type")
                 if entry_type == "user":
@@ -300,15 +302,14 @@ class SessionLogParser:
             if not group["user_messages"] and not group["commits"]:
                 continue
 
-            timestamps = sorted(group["timestamps"])
             items.append(
                 {
                     "date": date_str,
                     "repo#session_id": f"{repo}#{session_id}",
                     "repo": repo,
                     "project": group["project"],
-                    "start_time": timestamps[0],
-                    "end_time": timestamps[-1],
+                    "start_time": group["start_time"],
+                    "end_time": group["end_time"],
                     "user_messages": group["user_messages"],
                     "tools_used": sorted(group["tools_used"]),
                     "session_commits": group["commits"],
