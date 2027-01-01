@@ -2,6 +2,7 @@
 
 import logging
 from datetime import date, datetime
+from unittest.mock import patch
 
 import boto3.dynamodb.types
 import botocore.exceptions
@@ -109,6 +110,14 @@ class TestWriteItems:
         hashes = written_hashes(_write_item(), _write_item(**second_item))
 
         assert len(hashes) == distinct_hashes
+
+    def test_content_hash_ignores_compression_time(self, written_hashes):
+        with patch("gzip.time.time", return_value=0):
+            written_hashes(_write_item())
+        with patch("gzip.time.time", return_value=1_000_000):
+            hashes = written_hashes(_write_item())
+
+        assert len(hashes) == 1
 
     def test_shrinks_long_messages(self, store):
         messages = ["Long message. " * 10_000]

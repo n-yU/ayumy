@@ -85,7 +85,7 @@ class Store:
                 "repo#session_id": item["repo#session_id"],
             }
             fields = {k: v for k, v in item.items() if k not in key}
-            # Hash before packing: compressed bytes can differ across zlib versions for same messages
+            # Hash before packing: gzip output embeds current time
             fields["content_hash"] = _content_hash(fields)
             fields["user_messages"] = _pack_messages(fields["user_messages"])
             update_expr = "SET " + ", ".join(f"#f_{k} = :v_{k}" for k in fields)
