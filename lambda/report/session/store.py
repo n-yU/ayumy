@@ -13,7 +13,7 @@ import botocore.exceptions
 
 from ..domain import dynamo
 from ..domain.session import SessionActivity, SessionCommit, SessionInfo
-from ..shared.notice import Notice
+from ..shared.notice import Notice, NoticeSource
 from .client import Client
 from .parser import SessionLogParser
 
@@ -61,25 +61,56 @@ class Store:
         parser: SessionLogParser | None = None,
     ) -> None:
         self.table = boto3.resource("dynamodb").Table(table_name)
-        self.parser = parser or SessionLogParser(notice)
+        self._notice = notice or Notice()
+        self.parser = parser or SessionLogParser(self._notice)
 
     def ingest(self, session_client: Client) -> list[str]:
         """Write session metadata parsed from S3 and return the consumed S3 keys; existing attributes such as `reported_at` are preserved on re-ingestion.
 
         Keys of items skipped as unchanged are included, since their content is already stored.
+        Keys that failed partway are left out, so that the next run retries the whole file.
         """
-        items, keys = self.parser.build_items(session_client)
-        self._write_items(items)
+        keys = []
+        stored: set[tuple[str, str]] = set()
+        # Largest first: session moved between projects leaves shorter copy, which must not overwrite full one
+        objects = sorted(
+            session_client.list_session_objects(), key=lambda o: o["Size"], reverse=True
+        )
+        for obj in objects:
+            key = obj["Key"]
+            try:
+                items = self.parser.build_items(session_client, key)
+                self._write_items(items, stored)
+            except Exception as e:
+                # Broad: log format changes without notice, and one bad file must not stop daily report
+                self._notice.add(
+                    NoticeSource.SESSION,
+                    "Session log ingestion failed; will retry on next run",
+                    logger=logger,
+                    exc_info=True,
+                    key=key,
+                    # Not repr: UnicodeDecodeError embeds whole log line in it
+                    error=f"{type(e).__name__}: {e}",
+                )
+                continue
+            if items:
+                keys.append(key)
         return keys
 
-    def _write_items(self, items: list[dynamo.Item]) -> None:
-        """Uses `update_item` to preserve existing `reported_at` values across re-ingestion.
+    def _write_items(
+        self, items: list[dynamo.Item], stored: set[tuple[str, str]]
+    ) -> None:
+        """Write items whose key is not in `stored`, adding each key once its content is in the table.
 
+        Uses `update_item` to preserve existing `reported_at` values across re-ingestion.
         Writes are conditional on `content_hash` so that re-ingesting a date whose content is unchanged leaves `updated_at` alone,
         keeping the date out of backfill detection.
         """
         skipped = 0
         for item in items:
+            item_key = (item["date"], item["repo#session_id"])
+            if item_key in stored:
+                continue
             key = {
                 "date": item["date"],
                 "repo#session_id": item["repo#session_id"],
@@ -104,6 +135,7 @@ class Store:
                 if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
                     raise
                 skipped += 1
+            stored.add(item_key)
 
         if skipped:
             logger.info("Skipped %d unchanged item(s)", skipped)

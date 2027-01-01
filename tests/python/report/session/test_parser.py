@@ -235,7 +235,7 @@ class TestExtractPrIssueRefs:
 
 class TestBuildItems:
     def test_groups_by_date(self, run_parser):
-        items, keys = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T23:30:00+09:00", "Day 1 message"),
             _builders.user("2026-03-29T00:30:00+09:00", "Day 2 message"),
             repo="my-repo",
@@ -250,10 +250,8 @@ class TestBuildItems:
             assert item["repo"] == "my-repo"
             assert item["project"] == "proj"
 
-        assert keys == [_builders.SESSION_KEY]
-
     def test_aggregates_messages_and_tools(self, run_parser):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "First message"),
             _builders.assistant(
                 "2026-03-28T10:01:00+09:00",
@@ -317,7 +315,7 @@ class TestBuildItems:
         ],
     )
     def test_extracts_commits(self, run_parser, content, is_error, expected):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "work"),
             _builders.tool_result(COMMIT_TS, content, is_error=is_error),
         )
@@ -329,7 +327,7 @@ class TestBuildItems:
         ]
 
     def test_commit_timestamp_follows_its_tool_result(self, run_parser):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "Fix the bug"),
             _builders.tool_result(
                 "2026-03-28T10:05:00+09:00",
@@ -348,7 +346,7 @@ class TestBuildItems:
 
     def test_cross_midnight_commit_only_day(self, run_parser):
         # Day 1 has a user message; Day 2 has only a tool_result with a commit
-        items, keys = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T23:50:00+09:00", "Fix the bug"),
             _builders.tool_result(
                 "2026-03-29T00:05:00+09:00",
@@ -370,17 +368,15 @@ class TestBuildItems:
                 "timestamp": "2026-03-29T00:05:00+09:00",
             },
         ]
-        assert keys == [_builders.SESSION_KEY]
 
     def test_skips_no_repo(self, run_parser, session_client):
-        items, keys = run_parser(repo=None)
+        items = run_parser(repo=None)
 
         assert items == []
-        assert keys == []
         session_client.iter_session_lines.assert_not_called()
 
     def test_merges_pr_issue_refs_across_bash_entries(self, run_parser):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "do work"),
             _builders.bash("2026-03-28T10:01:00+09:00", "gh pr view 87 --json body"),
             _builders.bash("2026-03-28T10:02:00+09:00", "gh issue close 84"),
@@ -395,7 +391,7 @@ class TestBuildItems:
         assert item["session_issues"] == [12, 84]
 
     def test_ignores_non_bash_tool_use(self, run_parser):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "look at #87"),
             _builders.assistant(
                 "2026-03-28T10:01:00+09:00",
@@ -410,7 +406,7 @@ class TestBuildItems:
         assert items[0]["session_issues"] == []
 
     def test_spans_earliest_to_latest_entry(self, run_parser):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:05:00+09:00", "Latest"),
             _builders.user("2026-03-28T10:00:00+09:00", "Earliest"),
             _builders.user("2026-03-28T10:03:00+09:00", "Middle"),
@@ -439,7 +435,7 @@ class TestBuildItems:
         ],
     )
     def test_filters_auto_inserted_messages(self, run_parser, attributes, kept):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "Typed message"),
             _builders.user("2026-03-28T10:01:00+09:00", "Target message") | attributes,
         )
@@ -448,7 +444,7 @@ class TestBuildItems:
         assert items[0]["user_messages"] == expected
 
     def test_skips_no_user_messages(self, run_parser):
-        items, keys = run_parser(
+        items = run_parser(
             _builders.assistant(
                 "2026-03-28T10:00:00+09:00",
                 {"type": "text", "text": "hello"},
@@ -456,7 +452,6 @@ class TestBuildItems:
         )
 
         assert items == []
-        assert keys == []
 
 
 class TestBuildItemsTypeViolations:
@@ -507,7 +502,7 @@ class TestBuildItemsCwdFilter:
     def test_filters_commits_by_cwd(
         self, run_parser, command, entry_cwd, expected_shas
     ):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "work", cwd=PROJECT_CWD),
             _builders.bash(
                 "2026-03-28T10:01:00+09:00",
@@ -525,7 +520,7 @@ class TestBuildItemsCwdFilter:
         assert [c["sha"] for c in items[0]["session_commits"]] == expected_shas
 
     def test_drops_refs_after_cd_to_other_repo(self, run_parser):
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "work", cwd=PROJECT_CWD),
             _builders.bash(
                 "2026-03-28T10:01:00+09:00",
@@ -538,7 +533,7 @@ class TestBuildItemsCwdFilter:
 
     def test_does_not_filter_when_project_cwd_missing(self, run_parser):
         # Legacy sessions without any cwd field must still record commits
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "work"),
             _builders.tool_result(
                 "2026-03-28T10:02:00+09:00",
@@ -550,7 +545,7 @@ class TestBuildItemsCwdFilter:
 
     def test_drops_commit_when_entry_cwd_is_outside_project(self, run_parser):
         # A later entry whose own cwd is outside project_cwd must drop commits even without a leading `cd`
-        items, _ = run_parser(
+        items = run_parser(
             _builders.user("2026-03-28T10:00:00+09:00", "work", cwd="/Users/a/proj"),
             _builders.bash(
                 "2026-03-28T10:01:00+09:00",

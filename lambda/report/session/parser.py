@@ -149,17 +149,25 @@ class SessionLogParser:
 
     def __init__(self, notice: Notice | None = None) -> None:
         self._notice = notice or Notice()
+        self._repos: dict[str, str | None] = {}
 
-    def build_items(
-        self, session_client: Client
-    ) -> tuple[list[dynamo.Item], list[str]]:
-        """Groups by (JST date, repo, session_id). Entries without timestamps and projects without `.ayumy_repo` are skipped."""
+    def build_items(self, session_client: Client, key: str) -> list[dynamo.Item]:
+        """Build one item per JST date from the session file at `key`. Entries without timestamps and projects without `.ayumy_repo` are skipped."""
         # MULTILINE lets the commit summary line match even when hook output precedes it
         commit_pattern = re.compile(r"^\[.+\s+([0-9a-f]+)\]\s+(.+)", re.MULTILINE)
 
-        groups: dict[tuple[str, str, str], dict[str, Any]] = defaultdict(
+        parts = key.split("/")
+        project = parts[1] if len(parts) >= 3 else "unknown"
+        session_id = parts[-1].removesuffix(".jsonl")
+
+        if project not in self._repos:
+            self._repos[project] = session_client.read_repo_name(project)
+        repo = self._repos[project]
+        if repo is None:
+            return []
+
+        groups: dict[str, dict[str, Any]] = defaultdict(
             lambda: {
-                "project": "",
                 "start_time": "",
                 "end_time": "",
                 "user_messages": [],
@@ -170,135 +178,111 @@ class SessionLogParser:
             }
         )
 
-        repo_cache: dict[str, str | None] = {}
-        key_groups: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
+        project_cwd: str | None = None
+        tool_use_cwds: dict[str, str | None] = {}
 
-        for obj in session_client.list_session_objects():
-            key = obj["Key"]
-            parts = key.split("/")
-            project = parts[1] if len(parts) >= 3 else "unknown"
-            session_id = parts[-1].removesuffix(".jsonl")
-
-            if project not in repo_cache:
-                repo_cache[project] = session_client.read_repo_name(project)
-            repo = repo_cache[project]
-            if repo is None:
+        for line in session_client.iter_session_lines(key):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                self._notice.add(
+                    NoticeSource.SESSION,
+                    "Malformed JSONL line skipped",
+                    logger=logger,
+                    key=key,
+                )
                 continue
 
-            # cwd-based cross-repo filter state, scoped per session file
-            project_cwd: str | None = None
-            tool_use_cwds: dict[str, str | None] = {}
+            entry_cwd_raw = entry.get("cwd")
+            if entry_cwd_raw is None or entry_cwd_raw == "":
+                entry_cwd = None
+            elif isinstance(entry_cwd_raw, str):
+                entry_cwd = entry_cwd_raw
+            else:
+                self._notice.add(
+                    NoticeSource.SESSION,
+                    "Unexpected cwd type",
+                    logger=logger,
+                    key=key,
+                    type=type(entry_cwd_raw).__name__,
+                )
+                entry_cwd = None
+            if project_cwd is None and entry_cwd:
+                project_cwd = entry_cwd
 
-            for line in session_client.iter_session_lines(key):
-                if not line.strip():
-                    continue
-                try:
-                    entry = json.loads(line)
-                except json.JSONDecodeError:
-                    self._notice.add(
-                        NoticeSource.SESSION,
-                        "Malformed JSONL line skipped",
-                        logger=logger,
-                        key=key,
-                    )
-                    continue
+            timestamp = entry.get("timestamp")
+            if not timestamp:
+                continue
 
-                entry_cwd_raw = entry.get("cwd")
-                if entry_cwd_raw is None or entry_cwd_raw == "":
-                    entry_cwd = None
-                elif isinstance(entry_cwd_raw, str):
-                    entry_cwd = entry_cwd_raw
-                else:
-                    self._notice.add(
-                        NoticeSource.SESSION,
-                        "Unexpected cwd type",
-                        logger=logger,
-                        key=key,
-                        type=type(entry_cwd_raw).__name__,
-                    )
-                    entry_cwd = None
-                if project_cwd is None and entry_cwd:
-                    project_cwd = entry_cwd
+            entry_dt = datetime.fromisoformat(timestamp).astimezone(dates.JST)
+            group = groups[entry_dt.date().isoformat()]
+            group["start_time"] = min(group["start_time"] or timestamp, timestamp)
+            group["end_time"] = max(group["end_time"], timestamp)
 
-                timestamp = entry.get("timestamp")
-                if not timestamp:
-                    continue
-
-                entry_dt = datetime.fromisoformat(timestamp).astimezone(dates.JST)
-                date_str = entry_dt.date().isoformat()
-                group_key = (date_str, repo, session_id)
-                key_groups[key].add(group_key)
-                group = groups[group_key]
-                group["project"] = project
-                group["start_time"] = min(group["start_time"] or timestamp, timestamp)
-                group["end_time"] = max(group["end_time"], timestamp)
-
-                entry_type = entry.get("type")
-                if entry_type == "user":
-                    content = entry.get("message", {}).get("content", "")
-                    if (
-                        isinstance(content, str)
-                        and content.strip()
-                        and _is_report_material(entry)
-                    ):
-                        group["user_messages"].append(content.strip())
-                    elif isinstance(content, list):
-                        for block in content:
-                            if block.get("type") != "tool_result" or block.get(
-                                "is_error"
-                            ):
-                                continue
-                            tool_use_id = block.get("tool_use_id")
-                            cwd = (
-                                tool_use_cwds.get(tool_use_id) if tool_use_id else None
-                            )
-                            if _is_cross_repo(cwd, project_cwd):
-                                continue
-                            text = block.get("content", "")
-                            if isinstance(text, str):
-                                for sha, msg in commit_pattern.findall(text):
-                                    group["commits"].append(
-                                        {
-                                            "sha": sha,
-                                            "message": msg,
-                                            "timestamp": timestamp,
-                                        }
-                                    )
-                elif entry_type == "assistant":
-                    for block in entry.get("message", {}).get("content", []):
-                        if block.get("type") != "tool_use":
+            entry_type = entry.get("type")
+            if entry_type == "user":
+                content = entry.get("message", {}).get("content", "")
+                if (
+                    isinstance(content, str)
+                    and content.strip()
+                    and _is_report_material(entry)
+                ):
+                    group["user_messages"].append(content.strip())
+                elif isinstance(content, list):
+                    for block in content:
+                        if block.get("type") != "tool_result" or block.get("is_error"):
                             continue
-                        group["tools_used"].add(block["name"])
-                        if block.get("name") != "Bash":
-                            continue
-                        command = block.get("input", {}).get("command", "")
-                        if not isinstance(command, str):
-                            self._notice.add(
-                                NoticeSource.SESSION,
-                                "Unexpected Bash command type",
-                                logger=logger,
-                                key=key,
-                                type=type(command).__name__,
-                            )
-                            continue
-                        if not command:
-                            continue
-                        cwd = _effective_cwd(command, entry_cwd or project_cwd)
-                        if cwd is None:
-                            # No leading `cd`: command runs in the entry's recorded cwd, which may itself be outside project
-                            cwd = entry_cwd
-                        tool_use_id = block.get("id")
-                        if tool_use_id:
-                            tool_use_cwds[tool_use_id] = cwd
+                        tool_use_id = block.get("tool_use_id")
+                        cwd = tool_use_cwds.get(tool_use_id) if tool_use_id else None
                         if _is_cross_repo(cwd, project_cwd):
                             continue
-                        pulls, issues = _extract_pr_issue_refs(command)
-                        group["pulls"].update(pulls)
-                        group["issues"].update(issues)
+                        text = block.get("content", "")
+                        if isinstance(text, str):
+                            for sha, msg in commit_pattern.findall(text):
+                                group["commits"].append(
+                                    {
+                                        "sha": sha,
+                                        "message": msg,
+                                        "timestamp": timestamp,
+                                    }
+                                )
+            elif entry_type == "assistant":
+                for block in entry.get("message", {}).get("content", []):
+                    if block.get("type") != "tool_use":
+                        continue
+                    group["tools_used"].add(block["name"])
+                    if block.get("name") != "Bash":
+                        continue
+                    command = block.get("input", {}).get("command", "")
+                    if not isinstance(command, str):
+                        self._notice.add(
+                            NoticeSource.SESSION,
+                            "Unexpected Bash command type",
+                            logger=logger,
+                            key=key,
+                            type=type(command).__name__,
+                        )
+                        continue
+                    if not command:
+                        continue
+                    cwd = _effective_cwd(command, entry_cwd or project_cwd)
+                    if cwd is None:
+                        # No leading `cd`: command runs in the entry's recorded cwd, which may itself be outside project
+                        cwd = entry_cwd
+                    tool_use_id = block.get("id")
+                    if tool_use_id:
+                        tool_use_cwds[tool_use_id] = cwd
+                    if _is_cross_repo(cwd, project_cwd):
+                        continue
+                    pulls, issues = _extract_pr_issue_refs(command)
+                    group["pulls"].update(pulls)
+                    group["issues"].update(issues)
 
         now = datetime.now(UTC).isoformat()
-        items = []
-        for (date_str, repo, session_id), group in groups.items():
+        items: list[dynamo.Item] = []
+        for date_str, group in groups.items():
             if not group["user_messages"] and not group["commits"]:
                 continue
 
@@ -307,7 +291,7 @@ class SessionLogParser:
                     "date": date_str,
                     "repo#session_id": f"{repo}#{session_id}",
                     "repo": repo,
-                    "project": group["project"],
+                    "project": project,
                     "start_time": group["start_time"],
                     "end_time": group["end_time"],
                     "user_messages": group["user_messages"],
@@ -319,11 +303,4 @@ class SessionLogParser:
                 }
             )
 
-        written_groups = {
-            (i["date"], i["repo"], i["repo#session_id"].split("#", 1)[1]) for i in items
-        }
-        processed_keys = list(
-            dict.fromkeys(k for k, gs in key_groups.items() if gs & written_groups)
-        )
-
-        return items, processed_keys
+        return items

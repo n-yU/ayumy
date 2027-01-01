@@ -50,9 +50,3 @@ class Notice:
 
     def entries(self) -> list[NoticeEntry]:
         return list(self._entries)
-
-    def __bool__(self) -> bool:
-        return bool(self._entries)
-
-    def __len__(self) -> int:
-        return len(self._entries)

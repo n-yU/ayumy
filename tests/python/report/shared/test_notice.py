@@ -74,21 +74,10 @@ class TestNoticeAdd:
         assert any(r.name == "report.shared.notice" for r in caplog.records)
 
 
-class TestNoticeContainerProtocol:
-    def test_empty_notice_is_falsy(self):
-        assert not Notice()
-
-    def test_notice_with_entries_is_truthy(self):
-        notice = Notice()
-        notice.add(NoticeSource.SESSION, "x")
-        assert notice
-
-    def test_len_reflects_entry_count(self):
-        notice = Notice()
-        assert len(notice) == 0
-        notice.add(NoticeSource.SESSION, "x")
-        notice.add(NoticeSource.GITHUB, "y")
-        assert len(notice) == 2
+class TestNoticeEntries:
+    def test_empty_notice_is_truthy(self):
+        # Clients default with `notice or Notice()`: falsy one would be swapped out and its warnings lost
+        assert Notice()
 
     def test_entries_returns_copy(self):
         notice = Notice()
