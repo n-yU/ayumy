@@ -13,7 +13,7 @@ import botocore.exceptions
 
 from ..domain import dynamo
 from ..domain.session import SessionActivity, SessionCommit, SessionInfo
-from ..shared.notice import Notice
+from ..shared.notice import Notice, NoticeSource
 from .client import Client
 from .parser import SessionLogParser
 
@@ -61,15 +61,34 @@ class Store:
         parser: SessionLogParser | None = None,
     ) -> None:
         self.table = boto3.resource("dynamodb").Table(table_name)
-        self.parser = parser or SessionLogParser(notice)
+        self._notice = notice or Notice()
+        self.parser = parser or SessionLogParser(self._notice)
 
     def ingest(self, session_client: Client) -> list[str]:
         """Write session metadata parsed from S3 and return the consumed S3 keys; existing attributes such as `reported_at` are preserved on re-ingestion.
 
         Keys of items skipped as unchanged are included, since their content is already stored.
+        Keys that failed partway are left out, so that the next run retries the whole file.
         """
-        items, keys = self.parser.build_items(session_client)
-        self._write_items(items)
+        keys = []
+        for obj in session_client.list_session_objects():
+            key = obj["Key"]
+            try:
+                items = self.parser.build_items(session_client, key)
+                self._write_items(items)
+            except Exception as e:
+                # Broad: log format changes without notice, and one bad file must not stop daily report
+                self._notice.add(
+                    NoticeSource.SESSION,
+                    "Session log ingestion failed; will retry on next run",
+                    logger=logger,
+                    exc_info=True,
+                    key=key,
+                    error=repr(e),
+                )
+                continue
+            if items:
+                keys.append(key)
         return keys
 
     def _write_items(self, items: list[dynamo.Item]) -> None:

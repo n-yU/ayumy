@@ -170,6 +170,82 @@ class TestIngest:
 
         assert store.ingest(client) == [_builders.SESSION_KEY]
 
+    def test_leaves_out_keys_without_items(self, store, stub_session_log):
+        client = stub_session_log(
+            _builders.assistant(
+                "2026-03-28T10:00:00+09:00", {"type": "text", "text": "hello"}
+            )
+        )
+
+        assert store.ingest(client) == []
+
+    def test_reads_repo_name_once_per_project(self, store, stage_session_logs):
+        client = stage_session_logs(
+            {
+                "claude-sessions/proj/s1.jsonl": [
+                    _builders.user("2026-03-28T10:00:00+09:00", "Hello")
+                ],
+                "claude-sessions/proj/s2.jsonl": [
+                    _builders.user("2026-03-28T11:00:00+09:00", "Hello")
+                ],
+            }
+        )
+
+        store.ingest(client)
+
+        client.read_repo_name.assert_called_once_with("proj")
+
+    @pytest.mark.parametrize(
+        "bad_entry",
+        [
+            pytest.param(
+                _builders.user("not a timestamp", "Hello"), id="unexpected_format"
+            ),
+            pytest.param(
+                _builders.user("2026-03-28T10:00:00+09:00", "Too large"),
+                id="write_rejected",
+            ),
+        ],
+    )
+    def test_continues_after_failed_file(
+        self, store, notice, stage_session_logs, bad_entry
+    ):
+        bad_key = "claude-sessions/proj/bad.jsonl"
+        good_key = "claude-sessions/proj/good.jsonl"
+        client = stage_session_logs(
+            {
+                bad_key: [bad_entry],
+                good_key: [_builders.user("2026-03-28T10:00:00+09:00", "Hello")],
+            }
+        )
+
+        def _reject_bad_item(**kwargs):
+            if kwargs["Key"]["repo#session_id"] == "repo#bad":
+                raise _client_error("ValidationException")
+
+        store.table.update_item.side_effect = _reject_bad_item
+
+        assert store.ingest(client) == [good_key]
+        assert [e.details["key"] for e in notice.entries()] == [bad_key]
+
+    def test_leaves_out_partially_written_file(self, store, stub_session_log):
+        client = stub_session_log(
+            _builders.user("2026-03-28T10:00:00+09:00", "Day 1"),
+            _builders.user("2026-03-29T10:00:00+09:00", "Day 2"),
+        )
+        store.table.update_item.side_effect = [
+            None,
+            _client_error("ValidationException"),
+        ]
+
+        assert store.ingest(client) == []
+
+    def test_raises_when_listing_fails(self, store, session_client):
+        session_client.list_session_objects.side_effect = _client_error("AccessDenied")
+
+        with pytest.raises(botocore.exceptions.ClientError):
+            store.ingest(session_client)
+
 
 class TestFetchSessions:
     def test_returns_session_activity(self, store):
