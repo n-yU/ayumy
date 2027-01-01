@@ -268,10 +268,11 @@ class Client:
 
         A top-level send sets `parent_ts`, so chunks after the first thread under the digest itself.
         """
-        if not notice:
+        entries = notice.entries()
+        if not entries:
             return
         grouped: dict[str, list[str]] = defaultdict(list)
-        for entry in notice.entries():
+        for entry in entries:
             line = f"• {escape_mrkdwn(entry.title)}"
             if entry.details:
                 detail_str = ", ".join(
@@ -279,7 +280,7 @@ class Client:
                 )
                 line += f"  `{detail_str}`"
             grouped[entry.source].append(line)
-        total = len(notice)
+        total = len(entries)
         blocks: list[Block] = [header_block(f"⚠️ Warnings ({total})")]
         for source, lines in grouped.items():
             header = f"*{source}* ({len(lines)})"
