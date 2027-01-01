@@ -4,7 +4,7 @@ import io
 import logging
 from unittest.mock import MagicMock, patch
 
-from botocore.response import StreamingBody
+import botocore.response
 
 from report import session
 
@@ -25,7 +25,7 @@ class TestIterSessionLines:
     def _stage(self, content):
         raw = io.BytesIO(content)
         self.client.s3.get_object.return_value = {
-            "Body": StreamingBody(raw, len(content))
+            "Body": botocore.response.StreamingBody(raw, len(content))
         }
         return raw
 
