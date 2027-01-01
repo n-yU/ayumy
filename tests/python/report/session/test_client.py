@@ -30,10 +30,10 @@ class TestIterSessionLines:
         return raw
 
     def test_joins_lines_split_across_chunks(self):
-        lines = ['{"a": "日本語"}', "", '{"b": "line\u2028separator"}']
+        lines = ['{"a": "text"}', "", '{"b": "line\u2028separator"}']
         self._stage("\n".join(lines).encode("utf-8"))
 
-        with patch("report.session.client._READ_CHUNK_BYTES", 4):
+        with patch("report.session.client._READ_CHUNK_BYTES", 2):
             assert list(self.client.iter_session_lines(self.KEY)) == lines
 
     def test_yields_before_reading_whole_object(self):

@@ -1,9 +1,11 @@
 """DynamoDB session store for session metadata."""
 
+import gzip
 import hashlib
 import json
 import logging
 from datetime import UTC, date, datetime
+from typing import Any
 
 import boto3
 import boto3.dynamodb.conditions as conditions
@@ -26,6 +28,19 @@ def _content_hash(fields: dynamo.Item) -> str:
         content, sort_keys=True, ensure_ascii=False, separators=(",", ":")
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _pack_messages(messages: list[str]) -> bytes:
+    """Compress user messages because a day with long messages can exceed the DynamoDB item size limit."""
+    return gzip.compress(json.dumps(messages, ensure_ascii=False).encode("utf-8"))
+
+
+def _unpack_messages(stored: Any) -> list[str]:
+    """Restore user messages, passing through the plain list on legacy items stored before compression."""
+    if isinstance(stored, list):
+        return stored
+    messages: list[str] = json.loads(gzip.decompress(bytes(stored)))
+    return messages
 
 
 def _session_commit(item: dynamo.Item) -> SessionCommit:
@@ -70,7 +85,9 @@ class Store:
                 "repo#session_id": item["repo#session_id"],
             }
             fields = {k: v for k, v in item.items() if k not in key}
+            # Hash before packing: compressed bytes can differ across zlib versions for same messages
             fields["content_hash"] = _content_hash(fields)
+            fields["user_messages"] = _pack_messages(fields["user_messages"])
             update_expr = "SET " + ", ".join(f"#f_{k} = :v_{k}" for k in fields)
             try:
                 self.table.update_item(
@@ -115,7 +132,7 @@ class Store:
                 "project": item["project"],
                 "start_time": datetime.fromisoformat(item["start_time"]),
                 "end_time": datetime.fromisoformat(item["end_time"]),
-                "user_messages": item["user_messages"],
+                "user_messages": _unpack_messages(item["user_messages"]),
                 "tools_used": item["tools_used"],
                 "session_commits": [
                     _session_commit(c) for c in item["session_commits"]
