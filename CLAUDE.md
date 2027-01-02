@@ -110,6 +110,9 @@ Lambda 側は [template.yaml](template.yaml) の `Environment` で定義する�
 - [Manual.md](docs/Manual.md) は運用者目線で書く。実装寄りの用語（「振る舞いを調整する値」等）や構造の説明（「〜に集約されている」等）は使わず、「何ができるか」「どこで変更するか」を具体的に示す。実装・仕様レベルの細部は Spec.md 側に委ねる。見出しは H2 を英語、H3 以下を日本語で書く
 - [README.md](README.md) は初めて訪れた読者に向けて丁寧体（です・ます調）で書く。表のセルや体言止めの箇条書きは対象外とする
 - コード内コメントは英語で書くが、[config.template.yml](lambda/config/config.template.yml) のコメントのみ例外として日本語で書く。ユーザが生成した config.yml を読みながら設定を変更するため、Manual.md と同じ運用者目線で書く
+- Ayumy はユーザがそれぞれの環境に deploy して利用するため、Issue / PR のタイトル・本文・コメント（Plan comment を含む）・commit message・release note・リポジトリ内の文書には、どの環境でも成り立つ内容のみ書く
+  - 開発者の環境に限った内容は開発者への応答でのみ伝える（例: 作成済みレポートを再生成する運用作業・local のセッションログを集計した結果・個人で設定した alias）
+  - 開発者の環境で見つけた問題を書く場合は、他の環境でも当てはまる発生条件で説明する
 - JSONL の生データは S3 bucket に保管し、リモートリポジトリには push しない
 - アクティビティの取得対象期間: 前日 JST 00:00:00 ~ 当日 JST 00:00:00
 - commit の前に、変更と食い違う記述がないかを [Spec.md](docs/Spec.md), [README.md](README.md), [Setup.md](docs/Setup.md), [Manual.md](docs/Manual.md) で確認し、ずれがあれば同じ commit で修正する
