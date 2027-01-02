@@ -71,7 +71,7 @@ def process_date(
             repo_name,
             sessions,
             owner=github_client.owner,
-            populate_pull_numbers=github_client.populate_commit_pull_numbers,
+            resolve_commits=github_client.resolve_commits,
         )
 
     if not session_activity and not github_activity:

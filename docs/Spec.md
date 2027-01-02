@@ -154,6 +154,8 @@ GitHub Search の date 比較は UTC 解釈のため、JST の 1 日分は連続
 
 Search は squash merge 後にブランチが削除された PR の commit を返さない。これを補うため、取得した PR ごとに commit 一覧も取得し、同じ絞り込みをかけてから SHA 単位で Search の結果と統合する。どちらの経路でも取れなかった commit は session JSONL の `tool_result` から抽出した commit 情報で補完する ([Session Write to DynamoDB](#session-write-to-dynamodb))
 
+session JSONL から抽出した commit（以下 session 由来 commit）は対象リポジトリに存在するかを GitHub に問い合わせ、見つからなければ warning に記録してレポートから除外する。偶然 `git commit` の出力と同じ形式になった行や `git -C` で別リポジトリに作成した commit は抽出時に対象リポジトリの commit かどうかを判別できないためである。push していない commit も見つからず除外されるため、運用者は warning を確認し、push した後に対象日を指定してレポートを再生成する
+
 各 commit には紐づく PR 番号を付与する。この番号は Notion Timeline で commit を親 PR ブロックの下にネストする際の参照キーになり、Search で取得した commit の番号は Hybrid 経路の PR 取得にも使う
 
 #### Hybrid Backfill Fetch
@@ -252,7 +254,7 @@ GitHub アクティビティと Claude Code session ログの両方をコンテ�
 - 判定は session 由来 commit を GitHub アクティビティにマージした後の状態で行う
 - 対象日の全リポジトリが session-only の場合は Claude API 呼び出し自体を skip し、コスト記録も残さない
 - session-only 発生時の Slack 通知での扱いは [Slack Notification](#slack-notification) に従う
-- session store 側の "reported" スタンプは通常通り打つ。翌日以降 push で追いつけば `updated_at > reported_at` の backfill 判定でレポート生成が再走する
+- session store 側の "reported" スタンプは通常通り打つ。翌日以降に push しても、対象日の session の内容が変わらなければバックフィル検出の対象にならないため、レポートは対象日を指定して再生成する
 
 Claude API response の構造が想定を逸脱した場合、要約生成は原因を含む例外を投げ、[Classification Policy](#classification-policy) に沿って当該日のレポート生成を失敗させる。その場での自動再試行は挟まない。当該日は未報告のまま残るため、後続の実行で補完対象になる。すぐに作り直したい場合は、運用者が `ayumy sync --report` で明示的に再実行する。検証範囲は必須項目と型に限定する
 

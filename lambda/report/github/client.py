@@ -303,22 +303,20 @@ class Client:
             )
             return []
 
-    def populate_commit_pull_numbers(
+    def resolve_commits(
         self,
         repo_name: str,
         commits: list[activity.CommitInfo],
-    ) -> None:
-        """Resolve associated PRs for commits lacking them, replacing each with its full SHA and URL from the API response.
-
-        Assumes commits all belong to `repo_name` (cross-repo filtered upstream in store.py).
-        404/422 are tolerated as safety nets for force-deleted or ambiguous SHAs.
-        """
-        unresolved_indices = [i for i, c in enumerate(commits) if not c.pull_numbers]
-        if not unresolved_indices:
-            return
+    ) -> list[activity.CommitInfo]:
+        """Return commits with associated PRs, full SHA, and URL from the API response, leaving out those not found in `repo_name`."""
+        if all(c.pull_numbers for c in commits):
+            return commits
         repo = self.g.get_user().get_repo(repo_name)
-        for i in unresolved_indices:
-            c = commits[i]
+        resolved: list[activity.CommitInfo] = []
+        for c in commits:
+            if c.pull_numbers:
+                resolved.append(c)
+                continue
             try:
                 commit = repo.get_commit(c.sha)
             except gh.GithubException as e:
@@ -326,20 +324,22 @@ class Client:
                     raise
                 self._notice.add(
                     NoticeSource.GITHUB,
-                    "Commit PR lookup failed",
+                    "Commit not found on GitHub; excluded from report",
                     logger=logger,
                     repo=repo_name,
                     sha=c.short_sha,
                     status=str(e.status),
                 )
-                commits[i] = c.with_pull_numbers(())
                 continue
-            commits[i] = dataclasses.replace(
-                c,
-                sha=commit.sha,
-                url=commit.html_url,
-                pull_numbers=tuple(pr.number for pr in commit.get_pulls()),
+            resolved.append(
+                dataclasses.replace(
+                    c,
+                    sha=commit.sha,
+                    url=commit.html_url,
+                    pull_numbers=tuple(pr.number for pr in commit.get_pulls()),
+                )
             )
+        return resolved
 
     def _fetch_pulls_hybrid(
         self,

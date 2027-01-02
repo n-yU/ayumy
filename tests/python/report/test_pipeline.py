@@ -289,12 +289,30 @@ class TestProcessDate:
         # The summary prompt also sees the session commit: merge must run before format
         summary_args = pipeline_clients["summary_client"].generate_summary.call_args[0]
         assert "Fix login bug" in summary_args[1]
-        # Pipeline must wire github_client.populate_commit_pull_numbers as the resolver
-        populate = pipeline_clients["github_client"].populate_commit_pull_numbers
-        populate.assert_called_once()
-        args = populate.call_args.args
+        resolve = pipeline_clients["github_client"].resolve_commits
+        resolve.assert_called_once()
+        args = resolve.call_args.args
         assert args[0] == "my-repo"
         assert [c.sha for c in args[1]] == ["a1b2c3d"]
+
+    def test_repo_with_only_missing_commits_is_session_only(
+        self, pipeline_clients, notify_flags
+    ):
+        _stub_fetch_activity(pipeline_clients, activity.GitHubActivity({}))
+        pipeline_clients["github_client"].resolve_commits.side_effect = None
+        pipeline_clients["github_client"].resolve_commits.return_value = []
+        session = _builders.session(
+            "my-repo", session_commits=[{"sha": "a1b2c3d", "message": "Unpushed"}]
+        )
+        with notify_flags(session_only=True):
+            pipeline.process_date(
+                _builders.SINCE, _builders.UNTIL, session, **pipeline_clients
+            )
+
+        pipeline_clients["notion_client"].create_report_pages.assert_not_called()
+        pipeline_clients["slack_client"].notify_session_only.assert_called_once_with(
+            _builders.SINCE, ["my-repo"], is_backfill=False
+        )
 
     def test_all_session_only_skips_summary(self, pipeline_clients, notify_flags):
         _stub_fetch_activity(pipeline_clients, activity.GitHubActivity({}))

@@ -456,8 +456,8 @@ class TestGitHubActivityFormat:
 
 
 class TestMergeSessionCommits:
-    def _populate_no_op(self, repo_name, commits):
-        pass
+    def _resolve_all(self, repo_name, commits):
+        return commits
 
     def test_does_nothing_when_no_session_commits(self):
         github_activity = activity.GitHubActivity({})
@@ -465,7 +465,7 @@ class TestMergeSessionCommits:
             "my-repo",
             [_session(session_commits=[])],
             owner=_builders.OWNER,
-            populate_pull_numbers=self._populate_no_op,
+            resolve_commits=self._resolve_all,
         )
         assert github_activity.repos() == {}
 
@@ -473,14 +473,15 @@ class TestMergeSessionCommits:
         github_activity = activity.GitHubActivity({})
         calls: list[tuple[str, list[activity.CommitInfo]]] = []
 
-        def populate(repo_name, commits):
+        def resolve(repo_name, commits):
             calls.append((repo_name, list(commits)))
+            return commits
 
         github_activity.merge_session_commits(
             "my-repo",
             [_session(session_commits=[{"sha": "abc1234", "message": "Fix login"}])],
             owner=_builders.OWNER,
-            populate_pull_numbers=populate,
+            resolve_commits=resolve,
         )
 
         repo = github_activity.repos()["my-repo"]
@@ -511,7 +512,7 @@ class TestMergeSessionCommits:
             "my-repo",
             [_session(session_commits=[{"sha": "bbb2222", "message": "New"}])],
             owner=_builders.OWNER,
-            populate_pull_numbers=self._populate_no_op,
+            resolve_commits=self._resolve_all,
         )
         commits = github_activity.repos()["my-repo"]["commits"]
         assert [c.sha for c in commits] == ["aaa1111", "bbb2222"]
@@ -529,21 +530,49 @@ class TestMergeSessionCommits:
         github_activity = activity.GitHubActivity(
             {"my-repo": {"commits": [existing], "pulls": [], "issues": []}}
         )
-        populate_calls: list[tuple[str, list[activity.CommitInfo]]] = []
+        resolve_calls: list[tuple[str, list[activity.CommitInfo]]] = []
 
-        def populate(repo_name, commits):
-            populate_calls.append((repo_name, list(commits)))
+        def resolve(repo_name, commits):
+            resolve_calls.append((repo_name, list(commits)))
+            return commits
 
         github_activity.merge_session_commits(
             "my-repo",
             [_session(session_commits=[{"sha": "abc1234", "message": "Same commit"}])],
             owner=_builders.OWNER,
-            populate_pull_numbers=populate,
+            resolve_commits=resolve,
         )
         commits = github_activity.repos()["my-repo"]["commits"]
         assert [c.sha for c in commits] == [full_sha]
-        # populate must not be invoked when nothing is actually injected
-        assert populate_calls == []
+        assert resolve_calls == []
+
+    def test_drops_commits_resolver_leaves_out(self):
+        github_activity = activity.GitHubActivity({})
+        github_activity.merge_session_commits(
+            "my-repo",
+            [
+                _session(
+                    session_commits=[
+                        {"sha": "aaa1111", "message": "Missing"},
+                        {"sha": "bbb2222", "message": "Pushed"},
+                    ]
+                )
+            ],
+            owner=_builders.OWNER,
+            resolve_commits=lambda _, commits: commits[1:],
+        )
+        commits = github_activity.repos()["my-repo"]["commits"]
+        assert [c.sha for c in commits] == ["bbb2222"]
+
+    def test_adds_no_repo_when_resolver_finds_nothing(self):
+        github_activity = activity.GitHubActivity({})
+        github_activity.merge_session_commits(
+            "my-repo",
+            [_session(session_commits=[{"sha": "aaa1111", "message": "Missing"}])],
+            owner=_builders.OWNER,
+            resolve_commits=lambda _, commits: [],
+        )
+        assert github_activity.repos() == {}
 
     def test_deduplicates_session_commits_across_sessions(self):
         github_activity = activity.GitHubActivity({})
@@ -573,7 +602,7 @@ class TestMergeSessionCommits:
             "my-repo",
             sessions,
             owner=_builders.OWNER,
-            populate_pull_numbers=self._populate_no_op,
+            resolve_commits=self._resolve_all,
         )
         commits = github_activity.repos()["my-repo"]["commits"]
         assert len(commits) == 1
@@ -599,7 +628,7 @@ class TestMergeSessionCommits:
                 )
             ],
             owner=_builders.OWNER,
-            populate_pull_numbers=self._populate_no_op,
+            resolve_commits=self._resolve_all,
         )
         commits = github_activity.repos()["my-repo"]["commits"]
         # Per-commit timestamp wins; legacy entry falls back to the session start_time
