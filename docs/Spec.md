@@ -337,7 +337,7 @@ DynamoDB への書き込みが正常に完了した JSONL ファイルを S3 か
 
 ## Notion Database Specification
 ### Database Properties
-Date × Repository 単位でページを作成する。1 日に複数ページが生成される。再実行時は対象日の既存ページをアーカイブ (soft-delete) してから再作成し、冪等性を担保する。GitHub activity に存在しないリポジトリは Notion ページを作成しない
+Date × Repository 単位でページを作成する。1 日に複数ページが生成される。GitHub activity に存在しないリポジトリは Notion ページを作成しない。再実行時は対象日の既存ページをアーカイブ (soft-delete) してから再作成し、冪等性を担保する。対象日の全リポジトリが session-only ([Summary Generation](#summary-generation)) のため作成するページがない場合も、前回の実行で作成したページが残らないように既存ページをアーカイブする
 
 アーカイブしたページはクエリから辿れなくなるため、作り直した回数はアーカイブの直前に Repository 単位で読み取り、1 を加算した値を新しいページに引き継ぐ。対象日にページがないリポジトリは初回の生成として `0` から数える
 

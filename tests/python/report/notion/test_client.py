@@ -649,7 +649,7 @@ def archiver(notion_client):
     def _archive(*pages):
         notion_client._data_source_id = "ds-id"
         notion_client.client.data_sources.query.return_value = {"results": list(pages)}
-        return notion_client._archive_existing_pages(_builders.TARGET_DATE)
+        return notion_client.archive_existing_pages(_builders.TARGET_DATE)
 
     return _archive
 
@@ -694,7 +694,7 @@ class TestArchiveExistingPages:
 @pytest.fixture
 def page_creator(notion_client):
     """Return a client whose Notion-facing page calls are stubbed out."""
-    notion_client._archive_existing_pages = MagicMock(return_value={})
+    notion_client.archive_existing_pages = MagicMock(return_value={})
     notion_client.create_page = MagicMock(return_value="https://notion.so/page1")
     return notion_client
 
@@ -772,7 +772,7 @@ class TestCreateReportPagesWiring:
         assert args[5:9] == (1, 1, 1, 0)
 
     def test_records_the_count_carried_from_the_archived_page(self, page_creator):
-        page_creator._archive_existing_pages.return_value = {_builders.REPO: 3}
+        page_creator.archive_existing_pages.return_value = {_builders.REPO: 3}
 
         page_creator.create_report_pages(
             _builders.TARGET_DATE,
@@ -788,7 +788,7 @@ class TestCreateReportPagesWiring:
     def test_records_a_first_build_for_repositories_without_an_archived_page(
         self, page_creator
     ):
-        page_creator._archive_existing_pages.return_value = {"other-repo": 5}
+        page_creator.archive_existing_pages.return_value = {"other-repo": 5}
 
         page_creator.create_report_pages(
             _builders.TARGET_DATE,

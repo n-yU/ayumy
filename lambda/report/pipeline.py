@@ -94,6 +94,7 @@ def process_date(
             "All repos are session-only, skipping Claude summary: %s",
             session_only_repos,
         )
+        notion_client.archive_existing_pages(since)
         if CONFIG.slack.notify.session_only:
             slack_client.notify_session_only(
                 since, session_only_repos, is_backfill=is_backfill

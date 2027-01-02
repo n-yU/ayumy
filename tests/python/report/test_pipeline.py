@@ -332,6 +332,23 @@ class TestProcessDate:
             _builders.SINCE, ["repo-a"], is_backfill=False
         )
 
+    @pytest.mark.parametrize("notify", [True, False])
+    def test_all_session_only_archives_existing_pages(
+        self, pipeline_clients, notify_flags, notify
+    ):
+        _stub_fetch_activity(pipeline_clients, activity.GitHubActivity({}))
+        with notify_flags(session_only=notify):
+            pipeline.process_date(
+                _builders.SINCE,
+                _builders.UNTIL,
+                _builders.session("repo-a"),
+                **pipeline_clients,
+            )
+
+        pipeline_clients[
+            "notion_client"
+        ].archive_existing_pages.assert_called_once_with(_builders.SINCE)
+
     def test_partial_session_only_excludes_from_prompt(self, pipeline_clients):
         session = SessionActivity(
             {
