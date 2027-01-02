@@ -283,6 +283,12 @@ class TestBuildItems:
                 id="branch_commit",
             ),
             pytest.param(
+                "[feat/x]y a1b2c3d] Add b\n 1 file changed",
+                False,
+                [("a1b2c3d", "Add b")],
+                id="bracket_in_branch_name",
+            ),
+            pytest.param(
                 "[main (root-commit) a1b2c3d] Initial commit\n 1 file changed",
                 False,
                 [("a1b2c3d", "Initial commit")],

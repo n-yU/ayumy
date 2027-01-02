@@ -546,8 +546,29 @@ class TestMergeSessionCommits:
         assert [c.sha for c in commits] == [full_sha]
         assert resolve_calls == []
 
-    def test_drops_commits_resolver_leaves_out(self):
-        github_activity = activity.GitHubActivity({})
+    @pytest.mark.parametrize(
+        "existing_shas",
+        [
+            pytest.param([], id="new_repo"),
+            pytest.param(["ccc3333"], id="existing_repo"),
+        ],
+    )
+    def test_drops_commits_resolver_leaves_out(self, existing_shas):
+        existing = [
+            activity.CommitInfo(
+                sha=sha,
+                message="Existing",
+                author="user",
+                date=_builders.jst(2026, 3, 28, 9),
+                url=f"https://github.com/{_builders.OWNER}/my-repo/commit/{sha}",
+            )
+            for sha in existing_shas
+        ]
+        github_activity = activity.GitHubActivity(
+            {"my-repo": {"commits": existing, "pulls": [], "issues": []}}
+            if existing
+            else {}
+        )
         github_activity.merge_session_commits(
             "my-repo",
             [
@@ -562,7 +583,7 @@ class TestMergeSessionCommits:
             resolve_commits=lambda _, commits: commits[1:],
         )
         commits = github_activity.repos()["my-repo"]["commits"]
-        assert [c.sha for c in commits] == ["bbb2222"]
+        assert [c.sha for c in commits] == [*existing_shas, "bbb2222"]
 
     def test_adds_no_repo_when_resolver_finds_nothing(self):
         github_activity = activity.GitHubActivity({})
