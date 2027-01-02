@@ -84,7 +84,7 @@ Claude Code は会話を `~/.claude/projects/` 以下に local 保存してい�
 
 JSONL の構造に公式仕様はなく、パース処理は観測に基づいて書かれている。Claude Code が生成するタイムスタンプは形式が安定しているため、個別の例外処理は置かない。解釈に失敗した場合はファイル単位の取り込み失敗 ([Write Behavior](#write-behavior)) として扱う。一方、JSON として壊れた行は warning に記録して読み飛ばす。作業ディレクトリの値が想定した型でない場合は warning に記録し、値を空として処理を続ける
 
-各エントリが持つ作業ディレクトリに、Bash ツールの実行コマンド冒頭の `cd` を反映して実際の実行先を求め、そのコマンドが project の作業ディレクトリで動いたかを判定する。ツールの実行結果に現れる git commit の出力からは SHA と commit message を取り出し、squash merge で GitHub API から取得できない commit を補う ([Session Write to DynamoDB](#session-write-to-dynamodb))
+各エントリが持つ作業ディレクトリに、Bash ツールの実行コマンド冒頭の `cd` を反映して実際の実行先を求め、そのコマンドが project の作業ディレクトリで動いたかを判定する。ツールの実行結果からは `git commit` の出力形式に一致する行の SHA と commit message を抽出し、squash merge で GitHub API から取得できない commit を補完する ([Session Write to DynamoDB](#session-write-to-dynamodb))。alias や script が内部で作成した commit も抽出できるよう、Bash ツールのコマンドが `git commit` かどうかは問わない
 
 転送対象の session はマーカーファイル (`.ayumy_last_sync`) との mtime 比較で決定する
 

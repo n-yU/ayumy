@@ -307,10 +307,26 @@ class TestBuildItems:
                 id="two_commits_in_one_result",
             ),
             pytest.param(
+                "[main abc1234] Merge branch 'feat/login'",
+                False,
+                [("abc1234", "Merge branch 'feat/login'")],
+                id="merge_commit_without_stat",
+            ),
+            pytest.param(
                 "[main abc1234] Some commit\n 1 file changed",
                 True,
                 [],
                 id="error_result",
+            ),
+            pytest.param(
+                "[exited with code 0]\nsuccess", False, [], id="exit_code_line"
+            ),
+            pytest.param("[77, 269]\n2 passed", False, [], id="number_list"),
+            pytest.param(
+                "[main abc1234]\nnext line", False, [], id="message_on_next_line"
+            ),
+            pytest.param(
+                "[retry after abc1234] timed out", False, [], id="words_before_sha"
             ),
         ],
     )
