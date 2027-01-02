@@ -260,9 +260,9 @@ class GitHubActivity:
         sessions: list[SessionInfo],
         *,
         owner: str,
-        populate_pull_numbers: Callable[[str, list[CommitInfo]], None],
+        resolve_commits: Callable[[str, list[CommitInfo]], list[CommitInfo]],
     ) -> None:
-        """Dedup by SHA across `sessions`, drop those already covered by GitHub search (SHA-prefix match), and resolve PR association via `populate_pull_numbers` so injected commits nest under their parent PR."""
+        """Dedup by SHA across `sessions`, drop those already covered by GitHub search (SHA-prefix match), and add those `resolve_commits` returns, whose PR association nests them under their parent PR."""
         seen_shas: set[str] = set()
         session_commits: list[CommitInfo] = []
         for s in sessions:
@@ -292,12 +292,10 @@ class GitHubActivity:
                 )
             ]
             if new_commits:
-                populate_pull_numbers(repo_name, new_commits)
-                repo_data["commits"].extend(new_commits)
-        else:
-            populate_pull_numbers(repo_name, session_commits)
+                repo_data["commits"].extend(resolve_commits(repo_name, new_commits))
+        elif resolved := resolve_commits(repo_name, session_commits):
             self._data[repo_name] = {
-                "commits": session_commits,
+                "commits": resolved,
                 "pulls": [],
                 "issues": [],
             }

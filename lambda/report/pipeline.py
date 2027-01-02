@@ -71,7 +71,7 @@ def process_date(
             repo_name,
             sessions,
             owner=github_client.owner,
-            populate_pull_numbers=github_client.populate_commit_pull_numbers,
+            resolve_commits=github_client.resolve_commits,
         )
 
     if not session_activity and not github_activity:
@@ -94,6 +94,7 @@ def process_date(
             "All repos are session-only, skipping Claude summary: %s",
             session_only_repos,
         )
+        notion_client.archive_existing_pages(since)
         if CONFIG.slack.notify.session_only:
             slack_client.notify_session_only(
                 since, session_only_repos, is_backfill=is_backfill

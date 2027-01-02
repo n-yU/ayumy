@@ -314,7 +314,7 @@ class Client:
 
         return page["url"]
 
-    def _archive_existing_pages(self, target_date: datetime) -> dict[str, int]:
+    def archive_existing_pages(self, target_date: datetime) -> dict[str, int]:
         """Archive every page already recorded for `target_date` so re-runs stay idempotent, returning the rebuild count to record per repository.
 
         Archiving moves pages to the trash, which queries can no longer reach, so the counts have to be carried over here rather than looked up at creation time.
@@ -355,7 +355,7 @@ class Client:
         session_activity: SessionActivity,
     ) -> list[tuple[str, str]]:
         """Create a report page for each summarized repository that has fetched activity, archiving same-date pages first to ensure re-runs stay idempotent."""
-        regens_by_repo = self._archive_existing_pages(target_date)
+        regens_by_repo = self.archive_existing_pages(target_date)
         pages: list[tuple[str, str]] = []
 
         for repo_summary in report["repositories"]:

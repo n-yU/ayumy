@@ -300,7 +300,7 @@ class TestFetchPullsForCommit:
             github_client._fetch_pulls_for_commit(repo, "abc1234")
 
 
-class TestPopulateCommitPullNumbers:
+class TestResolveCommits:
     @pytest.fixture(autouse=True)
     def _lookup_repo(self, github_client, repo):
         github_client.g.get_user.return_value.get_repo.return_value = repo
@@ -311,11 +311,10 @@ class TestPopulateCommitPullNumbers:
     def test_skips_commits_with_existing_pull_numbers(self, github_client, repo):
         commits = [self._commit("aaa", [3]), self._commit("bbb", [7])]
 
-        github_client.populate_commit_pull_numbers("repo", commits)
+        resolved = github_client.resolve_commits("repo", commits)
 
         repo.get_commit.assert_not_called()
-        assert commits[0].pull_numbers == (3,)
-        assert commits[1].pull_numbers == (7,)
+        assert [c.pull_numbers for c in resolved] == [(3,), (7,)]
 
     def test_resolves_only_unresolved_commits(self, github_client, repo):
         commit_obj = _builders.commit_mock(sha="bbb")
@@ -323,11 +322,10 @@ class TestPopulateCommitPullNumbers:
         repo.get_commit.return_value = commit_obj
 
         commits = [self._commit("aaa", [3]), self._commit("bbb", [])]
-        github_client.populate_commit_pull_numbers("repo", commits)
+        resolved = github_client.resolve_commits("repo", commits)
 
         repo.get_commit.assert_called_once_with("bbb")
-        assert commits[0].pull_numbers == (3,)
-        assert commits[1].pull_numbers == (11,)
+        assert [c.pull_numbers for c in resolved] == [(3,), (11,)]
 
     def test_normalizes_short_sha_to_full(self, github_client, repo):
         full_sha = "bbb2222abcdef1234abcdef1234abcdef12345678"
@@ -336,12 +334,12 @@ class TestPopulateCommitPullNumbers:
         repo.get_commit.return_value = commit_obj
 
         commits = [self._commit("bbb2222", [])]
-        github_client.populate_commit_pull_numbers("repo", commits)
+        resolved = github_client.resolve_commits("repo", commits)
 
         repo.get_commit.assert_called_once_with("bbb2222")
-        assert commits[0].sha == full_sha
+        assert resolved[0].sha == full_sha
         assert (
-            commits[0].url
+            resolved[0].url
             == f"https://github.com/{_builders.REPO_FULL_NAME}/commit/{full_sha}"
         )
 
@@ -358,13 +356,16 @@ class TestPopulateCommitPullNumbers:
             ),
         ],
     )
-    def test_assigns_empty_list_on_missing_commit(self, github_client, repo, error):
-        repo.get_commit.side_effect = error
+    def test_excludes_missing_commit(self, github_client, repo, caplog, error):
+        found = _builders.commit_mock(sha="bbb")
+        found.get_pulls.return_value = []
+        repo.get_commit.side_effect = [error, found]
 
-        commits = [self._commit("aaa", [])]
-        github_client.populate_commit_pull_numbers("repo", commits)
+        commits = [self._commit("aaa", []), self._commit("bbb", [])]
+        resolved = github_client.resolve_commits("repo", commits)
 
-        assert commits[0].pull_numbers == ()
+        assert [c.sha for c in resolved] == ["bbb"]
+        assert "excluded from report" in caplog.text
 
     def test_propagates_other_github_errors(self, github_client, repo):
         repo.get_commit.side_effect = gh.GithubException(
@@ -373,10 +374,10 @@ class TestPopulateCommitPullNumbers:
 
         commits = [self._commit("aaa", [])]
         with pytest.raises(gh.GithubException):
-            github_client.populate_commit_pull_numbers("repo", commits)
+            github_client.resolve_commits("repo", commits)
 
     def test_skips_api_call_when_no_unresolved(self, github_client):
-        github_client.populate_commit_pull_numbers("repo", [self._commit("aaa", [3])])
+        github_client.resolve_commits("repo", [self._commit("aaa", [3])])
 
         github_client.g.get_user.assert_not_called()
 

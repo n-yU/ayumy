@@ -31,6 +31,7 @@ def notify_flags():
 def pipeline_clients():
     github_client = MagicMock()
     github_client.owner = _builders.OWNER
+    github_client.resolve_commits.side_effect = lambda _, commits: commits
     summary_client = MagicMock()
     summary_client.validate_report.return_value = summarizer.ValidationResult()
     summary_client.generate_summary.return_value = (

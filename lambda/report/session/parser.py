@@ -26,6 +26,11 @@ _API_PATH_ISSUE_RE = re.compile(r"\bissues/(\d+)\b")
 # `git ... #N` is ambiguous between PR and Issue; the fetcher reconciles via 404 / pull_request attr
 _HASH_REF_RE = re.compile(r"(?<![A-Za-z0-9])#(\d+)\b")
 _GIT_CLI_RE = re.compile(r"\bgit\s+\w[\w-]*")
+# MULTILINE lets the commit summary line match even when hook output precedes it
+_COMMIT_SUMMARY_RE = re.compile(
+    r"^\[(?:detached HEAD|\S+)(?: \(root-commit\))? ([0-9a-f]{7,})\] (.+)",
+    re.MULTILINE,
+)
 _SHELL_STOPS = ("\n", "&&", "||", ";", "|")
 
 
@@ -153,9 +158,6 @@ class SessionLogParser:
 
     def build_items(self, session_client: Client, key: str) -> list[dynamo.Item]:
         """Build one item per JST date from the session file at `key`. Entries without timestamps and projects without `.ayumy_repo` are skipped."""
-        # MULTILINE lets the commit summary line match even when hook output precedes it
-        commit_pattern = re.compile(r"^\[.+\s+([0-9a-f]+)\]\s+(.+)", re.MULTILINE)
-
         parts = key.split("/")
         project = parts[1] if len(parts) >= 3 else "unknown"
         session_id = parts[-1].removesuffix(".jsonl")
@@ -240,7 +242,7 @@ class SessionLogParser:
                             continue
                         text = block.get("content", "")
                         if isinstance(text, str):
-                            for sha, msg in commit_pattern.findall(text):
+                            for sha, msg in _COMMIT_SUMMARY_RE.findall(text):
                                 group["commits"].append(
                                     {
                                         "sha": sha,
